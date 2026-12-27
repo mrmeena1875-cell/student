@@ -68,7 +68,7 @@
             padding: 32px 28px;
             box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
         }
-        .login-brand { display: flex; flex-direction: column; align-items: center; text-align: center; margin-bottom: 24px; gap: 10px; }
+        .login-brand { display: flex; flex-direction: column; align-items: center; text-align: center; margin-bottom: 20px; gap: 10px; }
         .login-brand h1 {
             font-size: 1.5rem; font-weight: 800;
             background: linear-gradient(90deg, #fff, #7dd3fc, #c4b5fd);
@@ -76,6 +76,16 @@
         }
         .login-brand span { font-size: 0.72rem; color: var(--cyan); font-weight: 700; text-transform: uppercase; letter-spacing: 1.6px; }
         .brand-crest { width: 56px; height: 56px; filter: drop-shadow(0 0 14px rgba(56, 189, 248, 0.55)); }
+
+        /* Cloud Status Pill */
+        .sync-pill {
+            display: inline-flex; align-items: center; gap: 8px;
+            background: rgba(15, 25, 52, 0.72); border: 1px solid var(--border-glow);
+            padding: 6px 13px; border-radius: 999px; font-size: 0.74rem; font-weight: 700; color: #cbd5e1;
+        }
+        .sync-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warning); box-shadow: 0 0 10px var(--warning); }
+        .sync-dot.online { background: var(--success); box-shadow: 0 0 10px var(--success); }
+        .sync-dot.offline { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
 
         /* App Shell */
         .app-shell { display: none; min-height: 100vh; }
@@ -250,6 +260,10 @@
                 </svg>
                 <h1>AS Stward Morris School</h1>
                 <span>Bhilwara • Student App</span>
+                <div class="sync-pill">
+                    <span class="sync-dot" id="loginSyncDot"></span>
+                    <span id="loginSyncText">Connecting Cloud...</span>
+                </div>
             </div>
 
             <form onsubmit="handleLogin(event)">
@@ -273,16 +287,13 @@
                     </div>
                     <div class="form-group">
                         <label>Roll Number</label>
-                        <input class="form-control" id="loginRoll" placeholder="e.g. 101" required>
+                        <input class="form-control" id="loginRoll" placeholder="e.g. 7401" required>
                     </div>
                 </div>
                 <button class="btn btn-primary btn-full" type="submit">Open My Dashboard</button>
                 <div class="error-box" id="loginError"></div>
                 <div class="match-picker" id="matchPicker"></div>
             </form>
-            <p style="margin-top:16px; text-align:center; font-size:0.78rem; color:var(--text-muted);">
-                Demo Login: Class 7 • Excellence • Section A • Roll <b>101</b>
-            </p>
         </div>
     </div>
 
@@ -340,6 +351,10 @@
             </ul>
 
             <div class="sidebar-footer">
+                <div class="sync-pill" style="justify-content:center;">
+                    <span class="sync-dot" id="sideSyncDot"></span>
+                    <span id="sideSyncText">Connecting...</span>
+                </div>
                 <button class="btn btn-ghost btn-sm btn-full" onclick="refreshData()">Refresh Data</button>
                 <button class="btn btn-danger btn-sm btn-full" onclick="logout()">Logout</button>
             </div>
@@ -503,7 +518,7 @@
         }
         animateParticles();
 
-        /* ========== SHARED STORAGE WITH ADMIN PORTAL ========== */
+        /* ========== SHARED STORAGE & CLOUD SYNC ========== */
         const STORAGE_KEY = 'as_stward_morris_ultra_v4';
         const SESSION_KEY = 'as_stward_morris_student_session';
         const CLASSES = Array.from({ length: 12 }, (_, i) => `Class ${i + 1}`);
@@ -512,16 +527,13 @@
 
         const fallbackDb = {
             director: { name: 'School Director', phone: '+91 1482-XXXXXX' },
-            students: [
-                { id: 'stu_demo_1', roll: '101', name: 'Dipesh Meena', className: 'Class 7', type: 'Excellence', sec: 'A', phone: '+91 98XXXXXXXX', photo: '', discipline: 100, esTotal: 20, esScore: 20, esNote: 'Excellent' },
-                { id: 'stu_demo_2', roll: '102', name: 'Rohan Sharma', className: 'Class 7', type: 'Regular', sec: 'B', phone: '+91 97XXXXXXXX', photo: '', discipline: 95, esTotal: 20, esScore: 18, esNote: 'Spoken Hindi once' }
-            ],
+            students: [],
             attendance: {},
             timetables: {},
-            marks: [{ studentId: 'stu_demo_1', roll: '101', exam: 'Fortnight 1', subject: 'Science', obtained: 20, total: 20, pdfName: '' }],
-            homework: [{ className: 'Class 7', type: 'Excellence', subject: 'Science', text: 'Answer Q1–Q3 in notebook.', fileName: '', dueDate: '2026-12-28' }],
+            marks: [],
+            homework: [],
             disciplineLogs: [],
-            teachers: [{ name: 'Mrs. Verma', role: 'Science Teacher', className: 'Class 7 - A', phone: '+91 99XXXXXXXX' }]
+            teachers: []
         };
 
         let db = loadDb();
@@ -531,6 +543,40 @@
             const raw = localStorage.getItem(STORAGE_KEY);
             return raw ? JSON.parse(raw) : fallbackDb;
         }
+
+        // Firebase bridge callbacks
+        window.setStudentSyncStatus = (text, state) => {
+            ['loginSyncDot', 'sideSyncDot'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.className = 'sync-dot' + (state === 'online' ? ' online' : state === 'offline' ? ' offline' : '');
+            });
+            ['loginSyncText', 'sideSyncText'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.textContent = text;
+            });
+        };
+
+        window.applyCloudData = (cloudData) => {
+            db = cloudData || fallbackDb;
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+
+            // If user is already logged in, live update their profile
+            if (currentStudent) {
+                const updated = (db.students || []).find(s => s.id === currentStudent.id);
+                if (updated) {
+                    currentStudent = updated;
+                    renderAll();
+                } else {
+                    logout();
+                }
+            } else {
+                const savedId = localStorage.getItem(SESSION_KEY);
+                if (savedId) {
+                    const st = (db.students || []).find(s => s.id === savedId);
+                    if (st) openStudentApp(st);
+                }
+            }
+        };
 
         function notify(msg) {
             const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show');
@@ -549,7 +595,6 @@
 
         function handleLogin(e) {
             e.preventDefault();
-            db = loadDb();
             const className = document.getElementById('loginClass').value;
             const type = document.getElementById('loginType').value;
             const sec = document.getElementById('loginSec').value;
@@ -561,7 +606,7 @@
             picker.style.display = 'none';
             picker.innerHTML = '';
 
-            const matches = db.students.filter(s => s.className === className && s.type === type && s.sec === sec && String(s.roll).trim() === roll);
+            const matches = (db.students || []).filter(s => s.className === className && s.type === type && s.sec === sec && String(s.roll).trim() === roll);
 
             if (matches.length === 0) {
                 err.textContent = `No student found for ${className} • ${type} • Section ${sec} • Roll ${roll}.`;
@@ -578,7 +623,7 @@
         }
 
         function selectMatch(id) {
-            const st = db.students.find(s => s.id === id);
+            const st = (db.students || []).find(s => s.id === id);
             if (st) openStudentApp(st);
         }
 
@@ -600,13 +645,16 @@
         }
 
         function refreshData() {
-            db = loadDb();
-            if (currentStudent) {
-                const updated = db.students.find(s => s.id === currentStudent.id);
-                if (!updated) { logout(); return; }
-                currentStudent = updated;
-                renderAll();
-                notify('Data Refreshed!');
+            if (window.forceCloudRefresh) window.forceCloudRefresh();
+            else {
+                db = loadDb();
+                if (currentStudent) {
+                    const updated = (db.students || []).find(s => s.id === currentStudent.id);
+                    if (!updated) { logout(); return; }
+                    currentStudent = updated;
+                    renderAll();
+                    notify('Data Refreshed!');
+                }
             }
         }
 
@@ -804,9 +852,57 @@
         initLoginForm();
         const savedId = localStorage.getItem(SESSION_KEY);
         if (savedId) {
-            const st = db.students.find(s => s.id === savedId);
+            const st = (db.students || []).find(s => s.id === savedId);
             if (st) openStudentApp(st);
         }
+    </script>
+
+    <!-- FIREBASE LIVE CLOUD SYNC (SAME AS ADMIN PORTAL) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+        import { getAnalytics } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-analytics.js";
+        import { getFirestore, doc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyCI-CUagG2WgxtFStlP-3gXubjd5pCjP1c",
+            authDomain: "as-stward-moorris-school.firebaseapp.com",
+            projectId: "as-stward-moorris-school",
+            storageBucket: "as-stward-moorris-school.firebasestorage.app",
+            messagingSenderId: "399460353631",
+            appId: "1:399460353631:web:0d94ec6fef34ede2e1bdea",
+            measurementId: "G-Z9E0Y2VPMR"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        getAnalytics(app);
+        const fsDb = getFirestore(app);
+        const portalRef = doc(fsDb, "school", "portal_v4");
+
+        window.forceCloudRefresh = async () => {
+            try {
+                const snap = await getDoc(portalRef);
+                if (snap.exists()) {
+                    window.applyCloudData(snap.data());
+                    window.setStudentSyncStatus("Live Cloud Sync", "online");
+                    notify("Synced with Cloud!");
+                }
+            } catch (err) {
+                console.error("Refresh error:", err);
+                window.setStudentSyncStatus("Offline (Local)", "offline");
+            }
+        };
+
+        onSnapshot(portalRef, (snap) => {
+            if (snap.exists()) {
+                window.applyCloudData(snap.data());
+                window.setStudentSyncStatus("Live Cloud Sync", "online");
+            } else {
+                window.setStudentSyncStatus("No Cloud Data Yet", "offline");
+            }
+        }, (err) => {
+            console.error("Firebase sync error:", err);
+            window.setStudentSyncStatus("Offline (Local)", "offline");
+        });
     </script>
 </body>
 </html>
