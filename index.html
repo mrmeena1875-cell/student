@@ -291,6 +291,7 @@
                     </div>
                 </div>
                 <button class="btn btn-primary btn-full" type="submit">Open My Dashboard</button>
+                <button class="btn btn-ghost btn-sm btn-full" type="button" style="margin-top:8px;" onclick="refreshData()">Retry Cloud Sync</button>
                 <div class="error-box" id="loginError"></div>
                 <div class="match-picker" id="matchPicker"></div>
             </form>
@@ -539,9 +540,17 @@
         let db = loadDb();
         let currentStudent = null;
 
+        function norm(v) {
+            return String(v || '').trim().toLowerCase();
+        }
+
         function loadDb() {
-            const raw = localStorage.getItem(STORAGE_KEY);
-            return raw ? JSON.parse(raw) : fallbackDb;
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                return raw ? { ...fallbackDb, ...JSON.parse(raw) } : { ...fallbackDb };
+            } catch (e) {
+                return { ...fallbackDb };
+            }
         }
 
         // Firebase bridge callbacks
@@ -557,8 +566,8 @@
         };
 
         window.applyCloudData = (cloudData) => {
-            db = cloudData || fallbackDb;
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+            db = cloudData ? { ...fallbackDb, ...cloudData } : { ...fallbackDb };
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(db)); } catch (e) {}
 
             // If user is already logged in, live update their profile
             if (currentStudent) {
@@ -606,7 +615,18 @@
             picker.style.display = 'none';
             picker.innerHTML = '';
 
-            const matches = (db.students || []).filter(s => s.className === className && s.type === type && s.sec === sec && String(s.roll).trim() === roll);
+            if (!db.students || db.students.length === 0) {
+                err.textContent = 'Cloud data abhi load nahi hua hai. Kripya Admin Portal se data sync karein ya "Retry Cloud Sync" dabayein.';
+                err.style.display = 'block';
+                return;
+            }
+
+            const matches = db.students.filter(s =>
+                norm(s.className) === norm(className) &&
+                norm(s.type) === norm(type) &&
+                norm(s.sec) === norm(sec) &&
+                norm(s.roll) === norm(roll)
+            );
 
             if (matches.length === 0) {
                 err.textContent = `No student found for ${className} • ${type} • Section ${sec} • Roll ${roll}.`;
@@ -673,7 +693,7 @@
 
         function avatarEl(s, cls) {
             if (s.photo) return `<img src="${s.photo}" class="${cls}" alt="${s.name}">`;
-            const init = s.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
+            const init = String(s.name || 'S').split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
             return `<div class="${cls}">${init}</div>`;
         }
 
@@ -691,11 +711,11 @@
         }
 
         function getMyMarks() {
-            return (db.marks || []).filter(m => m.studentId ? m.studentId === currentStudent.id : m.roll === currentStudent.roll);
+            return (db.marks || []).filter(m => m.studentId ? m.studentId === currentStudent.id : norm(m.roll) === norm(currentStudent.roll));
         }
 
         function getMyDiscipline() {
-            return (db.disciplineLogs || []).filter(d => d.studentId ? d.studentId === currentStudent.id : d.roll === currentStudent.roll);
+            return (db.disciplineLogs || []).filter(d => d.studentId ? d.studentId === currentStudent.id : norm(d.roll) === norm(currentStudent.roll));
         }
 
         function renderMarks() {
@@ -703,7 +723,7 @@
             const all = getMyMarks();
             const list = filter === 'ALL' ? all : all.filter(m => m.exam === filter);
             document.getElementById('marksTableBody').innerHTML = list.length ? list.map(m => {
-                const pct = Math.round((m.obtained / m.total) * 100);
+                const pct = m.total ? Math.round((m.obtained / m.total) * 100) : 0;
                 return `<tr>
                     <td>${m.exam}</td>
                     <td><strong>${m.subject}</strong></td>
@@ -728,7 +748,7 @@
                     <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap;">
                         <span class="badge badge-reg">Roll No: ${s.roll}</span>
                         <span class="badge ${s.type === 'Excellence' ? 'badge-exc' : 'badge-reg'}">${s.className} • ${s.type} • Sec ${s.sec}</span>
-                        <span class="badge badge-ok">${s.phone}</span>
+                        <span class="badge badge-ok">${s.phone || '—'}</span>
                     </div>
                 </div>
             `;
@@ -771,7 +791,7 @@
 
             // Homework
             document.getElementById('hwFilterTag').textContent = `${s.className} • ${s.type}`;
-            const myHw = (db.homework || []).filter(h => h.className === s.className && (h.type === s.type || h.type === 'Both'));
+            const myHw = (db.homework || []).filter(h => norm(h.className) === norm(s.className) && (norm(h.type) === norm(s.type) || norm(h.type) === 'both'));
             document.getElementById('homeworkGrid').innerHTML = myHw.length ? myHw.map(h => `
                 <div class="hw-card">
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
@@ -857,10 +877,9 @@
         }
     </script>
 
-    <!-- FIREBASE LIVE CLOUD SYNC (SAME AS ADMIN PORTAL) -->
+    <!-- FIREBASE LIVE CLOUD SYNC (FIXED: NO ANALYTICS BLOCKER + EXACT ERROR CODES) -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
-        import { getAnalytics } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-analytics.js";
         import { getFirestore, doc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js";
 
         const firebaseConfig = {
@@ -874,7 +893,6 @@
         };
 
         const app = initializeApp(firebaseConfig);
-        getAnalytics(app);
         const fsDb = getFirestore(app);
         const portalRef = doc(fsDb, "school", "portal_v4");
 
@@ -885,10 +903,14 @@
                     window.applyCloudData(snap.data());
                     window.setStudentSyncStatus("Live Cloud Sync", "online");
                     notify("Synced with Cloud!");
+                } else {
+                    window.setStudentSyncStatus("No Cloud Data Yet", "offline");
+                    notify("Cloud mein abhi data nahi hai.");
                 }
             } catch (err) {
                 console.error("Refresh error:", err);
-                window.setStudentSyncStatus("Offline (Local)", "offline");
+                window.setStudentSyncStatus("Error: " + (err.code || "offline"), "offline");
+                notify("Sync error: " + (err.code || "Check internet/rules"));
             }
         };
 
@@ -901,7 +923,7 @@
             }
         }, (err) => {
             console.error("Firebase sync error:", err);
-            window.setStudentSyncStatus("Offline (Local)", "offline");
+            window.setStudentSyncStatus("Error: " + (err.code || "offline"), "offline");
         });
     </script>
 </body>
